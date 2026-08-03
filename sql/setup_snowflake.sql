@@ -8,8 +8,7 @@ USE ROLE SECURITYADMIN;
 CREATE ROLE IF NOT EXISTS investing_analyst_role;
 GRANT DATABASE ROLE SNOWFLAKE.CORTEX_USER TO ROLE investing_analyst_role;
 
--- TODO: Replace <your_user> with your Snowflake username
-GRANT ROLE investing_analyst_role TO USER <your_user>;
+GRANT ROLE investing_analyst_role TO USER ACCOUNTADMIN;
 
 USE ROLE sysadmin;
 
