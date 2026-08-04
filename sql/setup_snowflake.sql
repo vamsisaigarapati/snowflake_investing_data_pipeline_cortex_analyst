@@ -1,14 +1,16 @@
+-- Snowflake setup script for investing analytics demo (database, schemas, tables, stage).
+-- Co-authored with CoCo
 /*--
 • Role, database, schema, warehouse, and stage creation
 • Run this once in a Snowflake worksheet before running the Python loader.
 --*/
 
-USE ROLE SECURITYADMIN;
+USE ROLE ACCOUNTADMIN;
 
 CREATE ROLE IF NOT EXISTS investing_analyst_role;
 GRANT DATABASE ROLE SNOWFLAKE.CORTEX_USER TO ROLE investing_analyst_role;
 
-GRANT ROLE investing_analyst_role TO USER ACCOUNTADMIN;
+GRANT ROLE investing_analyst_role TO ROLE ACCOUNTADMIN;
 
 USE ROLE sysadmin;
 
@@ -65,6 +67,8 @@ CREATE OR REPLACE STAGE investing_analytics_demo.raw_investing.raw_stage
 • Bronze (raw) tables — one per source file, columns land as VARCHAR
 • Column lists generated from the real CSV headers, so they match exactly.
 --*/
+
+USE DATABASE investing_analytics_demo;
 
 -- Real: stefanoleone992/mutual-funds-and-etfs (Kaggle)
 CREATE OR REPLACE TABLE RAW_INVESTING.RAW_ETF_REFERENCE (

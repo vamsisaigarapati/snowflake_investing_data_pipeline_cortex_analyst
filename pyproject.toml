@@ -9,5 +9,9 @@ dependencies = [
     "kaggle>=2.2.4",
     "pandas>=3.0.5",
     "python-dotenv>=1.2.2",
+    "pyyaml>=6.0.3",
+    "requests>=2.34.2",
     "snowflake-connector-python>=4.7.1",
+    "sseclient-py>=1.9.0",
+    "streamlit>=1.60.0",
 ]

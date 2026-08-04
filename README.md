@@ -80,9 +80,57 @@ Reference/metadata tables load in full since they're small and make for good
    `--full-refresh` to force a clean reload.
 5. **Verified**: connection + load path work end-to-end (tested against
    `RAW_SECURITY_REFERENCE`) using Snowflake key-pair auth.
+6. **`sql/silver_layer.sql`** — six `STG_*` tables: typed/deduped versions of
+   the five bronze sources, plus `STG_SECURITY_MASTER` (the 16-ticker seed
+   universe enriched with real ETF/mutual-fund/stock metadata, falling back
+   to synthetic values where no real match exists) and `STG_PRICE_HISTORY`
+   (the three price/NAV sources conformed to one row per ticker+date).
+7. **`sql/gold_layer.sql`** — star schema on top of silver: `DIM_CUSTOMER`,
+   `DIM_ACCOUNT`, `DIM_SECURITY`, `DIM_DATE` (generated date spine,
+   1980–2030), and `FACT_TRANSACTIONS`, `FACT_PRICE_HISTORY`,
+   `FACT_HOLDINGS` (holdings priced "as of" the most recent available price
+   on or before each snapshot date, since the real price history mostly
+   predates the synthetic snapshot date).
+8. **`semantic_model/investing_semantic_model.yaml`** — Cortex Analyst
+   semantic model over `GOLD_INVESTING`: 3 dimension tables + 3 fact tables
+   with full descriptions/synonyms/sample values on every dimension and
+   measure, 6 relationships wiring the star schema together, and 4 verified
+   queries (including the exact "average expense ratio of ETF holdings for
+   Aggressive-risk customers in a Roth IRA" example from the problem
+   statement above).
+9. **`app.py`** — external Streamlit app (not Streamlit-in-Snowflake; run it
+   yourself with `streamlit run app.py`). Two tabs: a Cortex Analyst chat
+   interface (streams responses over SSE from the REST API, executes the
+   generated SQL, renders results as data/line/bar views) and a live
+   "Explore the Data" view of every `GOLD_INVESTING` table with row counts,
+   descriptions pulled from the semantic model, and sample rows. Reuses the
+   same `.env` credentials as `load_to_snowflake.py` — see prerequisites below.
 
-**Not built yet**: silver (typed/conformed) layer, gold star schema, the
-Cortex Analyst semantic model, and the Streamlit app.
+**Not built yet**: nothing structural — the pipeline is complete end to end.
+Remaining polish is optional (e.g. richer charts, auth hardening for a public
+deployment).
+
+### Running the app
+
+1. Upload the semantic model to the stage:
+   ```sql
+   USE DATABASE INVESTING_ANALYTICS_DEMO;
+   USE SCHEMA GOLD_INVESTING;
+   CREATE STAGE IF NOT EXISTS semantic_models
+       DIRECTORY = (ENABLE = TRUE)
+       COMMENT = 'Stage for Cortex Analyst semantic model YAML files';
+   ```
+   then `PUT file://semantic_model/investing_semantic_model.yaml @semantic_models AUTO_COMPRESS=FALSE OVERWRITE=TRUE;`
+   from a Snowflake worksheet, SnowSQL, or the Snowsight stage file upload UI.
+2. **Grant your app's role read access to that stage** — this is the one
+   thing not already covered by `sql/setup_snowflake.sql`:
+   ```sql
+   GRANT READ ON STAGE investing_analytics_demo.gold_investing.semantic_models
+       TO ROLE investing_analyst_role;
+   ```
+3. Run it: `uv run streamlit run app.py`. The sidebar shows connection status
+   and warns if it can't see the semantic model file on the stage (usually
+   means step 1 or 2 above hasn't happened yet).
 
 ## Raw tables (`RAW_INVESTING` schema)
 

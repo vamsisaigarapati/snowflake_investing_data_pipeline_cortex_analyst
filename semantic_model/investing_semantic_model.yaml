@@ -1,0 +1,530 @@
+name: Investing Analyst
+description: >
+  Brokerage-style investing data: customers, their accounts, point-in-time
+  holdings with market value, transaction activity, and daily security
+  price/NAV history. Holdings and transactions reference a 16-security
+  universe of real mutual funds, ETFs, and stocks (Fidelity funds, Vanguard
+  funds, SPY/QQQ/AGG/VXUS, AAPL/MSFT/AMZN).
+
+tables:
+  # ============================================================
+  # DIMENSIONS
+  # ============================================================
+  - name: dim_customer
+    description: One row per customer.
+    base_table:
+      database: investing_analytics_demo
+      schema: gold_investing
+      table: DIM_CUSTOMER
+    primary_key:
+      columns:
+        - customer_id
+    time_dimensions:
+      - name: join_date
+        expr: join_date
+        description: Date the customer joined / opened their first account.
+        unique: false
+        data_type: date
+    dimensions:
+      - name: customer_id
+        expr: customer_id
+        description: Unique identifier for a customer.
+        data_type: varchar
+      - name: state
+        expr: state
+        description: US state of residence for the customer.
+        data_type: varchar
+        sample_values:
+          - MA
+          - NC
+          - NY
+          - TX
+          - CA
+          - FL
+          - IL
+          - OH
+          - PA
+          - GA
+      - name: risk_tolerance
+        expr: risk_tolerance
+        description: Customer's self-reported investment risk tolerance.
+        synonyms: ["risk profile", "risk appetite"]
+        data_type: varchar
+        sample_values:
+          - Conservative
+          - Moderate
+          - Aggressive
+      - name: income_band
+        expr: income_band
+        description: Customer's household income band.
+        data_type: varchar
+        sample_values:
+          - <50k
+          - 50k-100k
+          - 100k-200k
+          - 200k+
+    measures:
+      - name: customer_tenure_years
+        expr: customer_tenure_years
+        description: Number of years since the customer joined, as of today.
+        synonyms: ["years as customer", "tenure"]
+        default_aggregation: avg
+        data_type: number
+
+  - name: dim_account
+    description: One row per brokerage account. A customer may hold multiple accounts of different types.
+    base_table:
+      database: investing_analytics_demo
+      schema: gold_investing
+      table: DIM_ACCOUNT
+    primary_key:
+      columns:
+        - account_id
+    time_dimensions:
+      - name: open_date
+        expr: open_date
+        description: Date the account was opened.
+        unique: false
+        data_type: date
+    dimensions:
+      - name: account_id
+        expr: account_id
+        description: Unique identifier for an account.
+        data_type: varchar
+      - name: customer_id
+        expr: customer_id
+        description: The customer who owns this account. Foreign key to dim_customer.
+        data_type: varchar
+      - name: account_type
+        expr: account_type
+        description: The type/tax-treatment of the account.
+        synonyms: ["account category"]
+        data_type: varchar
+        sample_values:
+          - Individual
+          - Joint
+          - Traditional IRA
+          - Roth IRA
+          - 401k
+      - name: custodian
+        expr: custodian
+        description: The custodian/brokerage holding the account.
+        data_type: varchar
+        sample_values:
+          - Fidelity
+      - name: is_retirement_account
+        expr: is_retirement_account
+        description: True if the account is a tax-advantaged retirement account (Traditional IRA, Roth IRA, or 401k).
+        synonyms: ["is retirement", "retirement account flag"]
+        data_type: boolean
+
+  - name: dim_security
+    description: One row per security in the seed universe of 16 mutual funds, ETFs, and stocks that holdings and transactions reference. Metadata is real where available (from Kaggle fund/ETF/stock reference data), with synthetic fallback values where no real match exists.
+    base_table:
+      database: investing_analytics_demo
+      schema: gold_investing
+      table: DIM_SECURITY
+    primary_key:
+      columns:
+        - ticker
+    time_dimensions:
+      - name: inception_date
+        expr: inception_date
+        description: Date the fund/ETF was launched. Null for individual stocks and for securities without a real metadata match.
+        unique: false
+        data_type: date
+    dimensions:
+      - name: ticker
+        expr: ticker
+        description: The security's ticker symbol, e.g. FXAIX, SPY, AAPL.
+        synonyms: ["symbol", "fund symbol"]
+        data_type: varchar
+        sample_values:
+          - FXAIX
+          - FSKAX
+          - FZROX
+          - FCNTX
+          - FXNAX
+          - FDRXX
+          - VTSAX
+          - VFIAX
+          - VBTLX
+          - SPY
+          - QQQ
+          - AGG
+          - VXUS
+          - AAPL
+          - MSFT
+          - AMZN
+      - name: security_name
+        expr: security_name
+        description: The full name of the security, e.g. "Fidelity 500 Index Fund".
+        synonyms: ["fund name", "security description"]
+        data_type: varchar
+      - name: security_type
+        expr: security_type
+        description: The broad type of security.
+        data_type: varchar
+        sample_values:
+          - Mutual Fund
+          - ETF
+          - Stock
+      - name: fund_family
+        expr: fund_family
+        description: The fund family / issuer, e.g. Fidelity, Vanguard, State Street, Invesco, iShares. Null for individual stocks.
+        synonyms: ["fund provider", "issuer"]
+        data_type: varchar
+        sample_values:
+          - Fidelity
+          - Vanguard
+          - State Street
+          - Invesco
+          - iShares
+      - name: category
+        expr: category
+        description: The fund/security category, e.g. US Large Cap Equity, US Bond, Money Market.
+        synonyms: ["asset category", "fund category"]
+        data_type: varchar
+      - name: exchange
+        expr: exchange
+        description: The exchange the security is listed/traded on.
+        data_type: varchar
+      - name: has_real_metadata
+        expr: has_real_metadata
+        description: True if this security matched a real Kaggle fund/ETF/stock reference record; false if its metadata (name, family, category, expense ratio) is only the synthetic seed value because no real match was found (true for AGG, FDRXX, and VTSAX in this dataset snapshot).
+        data_type: boolean
+    measures:
+      - name: expense_ratio
+        expr: expense_ratio
+        description: Annual expense ratio of the fund, as a decimal (e.g. 0.0015 = 0.15%). Null/zero for individual stocks.
+        synonyms: ["fees", "fund fees", "annual fee"]
+        default_aggregation: avg
+        data_type: number
+      - name: total_net_assets
+        expr: total_net_assets
+        description: Total net assets under management for the fund, in dollars.
+        synonyms: ["AUM", "assets under management", "fund size"]
+        default_aggregation: avg
+        data_type: number
+      - name: fund_yield
+        expr: fund_yield
+        description: Trailing yield of the fund, as a decimal.
+        default_aggregation: avg
+        data_type: number
+      - name: return_ytd
+        expr: return_ytd
+        description: Year-to-date total return of the fund, as a decimal.
+        synonyms: ["ytd return", "ytd performance"]
+        default_aggregation: avg
+        data_type: number
+      - name: return_1year
+        expr: return_1year
+        description: Trailing 1-year total return of the fund, as a decimal.
+        synonyms: ["1 year return", "1yr performance"]
+        default_aggregation: avg
+        data_type: number
+      - name: return_3years
+        expr: return_3years
+        description: Trailing 3-year annualized total return of the fund, as a decimal.
+        synonyms: ["3 year return"]
+        default_aggregation: avg
+        data_type: number
+      - name: return_5years
+        expr: return_5years
+        description: Trailing 5-year annualized total return of the fund, as a decimal.
+        synonyms: ["5 year return"]
+        default_aggregation: avg
+        data_type: number
+      - name: morningstar_overall_rating
+        expr: morningstar_overall_rating
+        description: Morningstar overall star rating (1-5). Only populated for mutual funds.
+        synonyms: ["morningstar rating", "star rating"]
+        default_aggregation: avg
+        data_type: number
+
+  # ============================================================
+  # FACTS
+  # ============================================================
+  - name: fact_holdings
+    description: Point-in-time position snapshot — how many shares of a security an account holds, with an as-of market value. All holdings are snapshotted on the same date (2026-08-01).
+    base_table:
+      database: investing_analytics_demo
+      schema: gold_investing
+      table: FACT_HOLDINGS
+    primary_key:
+      columns:
+        - account_id
+        - ticker
+        - as_of_date
+    time_dimensions:
+      - name: as_of_date
+        expr: as_of_date
+        description: The snapshot date of the holding.
+        unique: true
+        data_type: date
+      - name: priced_as_of_date
+        expr: priced_as_of_date
+        description: The actual date of the price used to value this holding — the most recent price on or before as_of_date. Can be well before as_of_date since real historical price data doesn't extend all the way to the snapshot date; use this to gauge price staleness.
+        synonyms: ["price date"]
+        unique: false
+        data_type: date
+    dimensions:
+      - name: account_id
+        expr: account_id
+        description: The account holding this position. Foreign key to dim_account.
+        data_type: varchar
+      - name: ticker
+        expr: ticker
+        description: The security held. Foreign key to dim_security.
+        data_type: varchar
+    measures:
+      - name: shares
+        expr: shares
+        description: Number of shares/units held.
+        default_aggregation: sum
+        data_type: number
+      - name: price
+        expr: price
+        description: The per-share price/NAV used to value this holding, as of priced_as_of_date.
+        synonyms: ["share price", "nav"]
+        default_aggregation: avg
+        data_type: number
+      - name: market_value
+        expr: market_value
+        description: Dollar market value of the position (shares * price). Null if the security has no price on or before the snapshot date.
+        synonyms: ["position value", "portfolio value", "holding value"]
+        default_aggregation: sum
+        data_type: number
+
+  - name: fact_transactions
+    description: One row per transaction — buys, sells, dividends, contributions, and withdrawals across all accounts.
+    base_table:
+      database: investing_analytics_demo
+      schema: gold_investing
+      table: FACT_TRANSACTIONS
+    primary_key:
+      columns:
+        - transaction_id
+    time_dimensions:
+      - name: transaction_date
+        expr: transaction_date
+        description: The date the transaction occurred.
+        unique: false
+        data_type: date
+    dimensions:
+      - name: transaction_id
+        expr: transaction_id
+        description: Unique identifier for a transaction.
+        data_type: varchar
+      - name: account_id
+        expr: account_id
+        description: The account this transaction occurred in. Foreign key to dim_account.
+        data_type: varchar
+      - name: ticker
+        expr: ticker
+        description: The security involved in this transaction. Foreign key to dim_security.
+        data_type: varchar
+      - name: transaction_type
+        expr: transaction_type
+        description: The kind of transaction.
+        data_type: varchar
+        sample_values:
+          - BUY
+          - SELL
+          - DIVIDEND
+          - CONTRIBUTION
+          - WITHDRAWAL
+    measures:
+      - name: transaction_count
+        expr: transaction_id
+        description: Count of transactions.
+        default_aggregation: count
+        data_type: number
+      - name: shares
+        expr: shares
+        description: Number of shares bought or sold. Null for DIVIDEND/CONTRIBUTION/WITHDRAWAL transactions, which are cash-only.
+        default_aggregation: sum
+        data_type: number
+      - name: amount
+        expr: amount
+        description: Unsigned dollar amount of the transaction.
+        default_aggregation: sum
+        data_type: number
+      - name: net_cash_flow
+        expr: net_cash_flow
+        description: Dollar amount signed from the account's cash perspective — negative for BUY and WITHDRAWAL (cash leaving/being invested), positive for SELL, DIVIDEND, and CONTRIBUTION (cash arriving). Sum this to see net cash flow over a period.
+        synonyms: ["cash flow", "net flow"]
+        default_aggregation: sum
+        data_type: number
+
+  - name: fact_price_history
+    description: Daily closing price / NAV history for each security in the universe, one row per security per trading day.
+    base_table:
+      database: investing_analytics_demo
+      schema: gold_investing
+      table: FACT_PRICE_HISTORY
+    primary_key:
+      columns:
+        - ticker
+        - price_date
+    time_dimensions:
+      - name: price_date
+        expr: price_date
+        description: The trading date this price/NAV applies to.
+        unique: true
+        data_type: date
+    dimensions:
+      - name: ticker
+        expr: ticker
+        description: The security this price applies to. Foreign key to dim_security.
+        data_type: varchar
+      - name: security_type
+        expr: security_type
+        description: The type of security this price row came from — determines which columns are populated (mutual fund NAV only has close/adj_close; stocks and ETFs have full OHLCV).
+        data_type: varchar
+        sample_values:
+          - Mutual Fund
+          - ETF
+          - Stock
+    measures:
+      - name: open_price
+        expr: open_price
+        description: Opening price for the day. Null for mutual funds (NAV-only, no intraday trading).
+        default_aggregation: avg
+        data_type: number
+      - name: high_price
+        expr: high_price
+        description: Intraday high price. Null for mutual funds.
+        default_aggregation: avg
+        data_type: number
+      - name: low_price
+        expr: low_price
+        description: Intraday low price. Null for mutual funds.
+        default_aggregation: avg
+        data_type: number
+      - name: close_price
+        expr: close_price
+        description: Closing price for stocks/ETFs, or NAV per share for mutual funds.
+        synonyms: ["closing price", "nav", "price"]
+        default_aggregation: avg
+        data_type: number
+      - name: adj_close_price
+        expr: adj_close_price
+        description: Dividend/split-adjusted closing price (or NAV for mutual funds).
+        synonyms: ["adjusted close"]
+        default_aggregation: avg
+        data_type: number
+      - name: volume
+        expr: volume
+        description: Number of shares traded that day. Null for mutual funds.
+        default_aggregation: sum
+        data_type: number
+
+relationships:
+  - name: account_to_customer
+    left_table: dim_account
+    right_table: dim_customer
+    relationship_columns:
+      - left_column: customer_id
+        right_column: customer_id
+    join_type: left_outer
+    relationship_type: many_to_one
+
+  - name: holdings_to_account
+    left_table: fact_holdings
+    right_table: dim_account
+    relationship_columns:
+      - left_column: account_id
+        right_column: account_id
+    join_type: left_outer
+    relationship_type: many_to_one
+
+  - name: holdings_to_security
+    left_table: fact_holdings
+    right_table: dim_security
+    relationship_columns:
+      - left_column: ticker
+        right_column: ticker
+    join_type: left_outer
+    relationship_type: many_to_one
+
+  - name: transactions_to_account
+    left_table: fact_transactions
+    right_table: dim_account
+    relationship_columns:
+      - left_column: account_id
+        right_column: account_id
+    join_type: left_outer
+    relationship_type: many_to_one
+
+  - name: transactions_to_security
+    left_table: fact_transactions
+    right_table: dim_security
+    relationship_columns:
+      - left_column: ticker
+        right_column: ticker
+    join_type: left_outer
+    relationship_type: many_to_one
+
+  - name: price_history_to_security
+    left_table: fact_price_history
+    right_table: dim_security
+    relationship_columns:
+      - left_column: ticker
+        right_column: ticker
+    join_type: left_outer
+    relationship_type: many_to_one
+
+verified_queries:
+  - name: "total portfolio value by risk tolerance"
+    question: "What is the total portfolio market value by customer risk tolerance?"
+    sql: "
+SELECT
+  c.risk_tolerance,
+  SUM(f.market_value) AS total_market_value
+FROM fact_holdings f
+JOIN dim_account a ON a.account_id = f.account_id
+JOIN dim_customer c ON c.customer_id = a.customer_id
+GROUP BY c.risk_tolerance
+ORDER BY total_market_value DESC;
+"
+
+  - name: "average expense ratio of ETF holdings for aggressive Roth IRA customers"
+    question: "What's the average expense ratio of ETF holdings for Aggressive-risk customers in a Roth IRA?"
+    sql: "
+SELECT
+  AVG(s.expense_ratio) AS avg_expense_ratio
+FROM fact_holdings f
+JOIN dim_account a ON a.account_id = f.account_id
+JOIN dim_customer c ON c.customer_id = a.customer_id
+JOIN dim_security s ON s.ticker = f.ticker
+WHERE c.risk_tolerance = 'Aggressive'
+  AND a.account_type = 'Roth IRA'
+  AND s.security_type = 'ETF';
+"
+
+  - name: "top fund families by total holdings value"
+    question: "Which fund families have the highest total holdings market value?"
+    sql: "
+SELECT
+  s.fund_family,
+  SUM(f.market_value) AS total_market_value
+FROM fact_holdings f
+JOIN dim_security s ON s.ticker = f.ticker
+WHERE s.fund_family IS NOT NULL
+GROUP BY s.fund_family
+ORDER BY total_market_value DESC;
+"
+
+  - name: "net cash flow by account type this year"
+    question: "What is the net cash flow by account type so far this year?"
+    sql: "
+SELECT
+  a.account_type,
+  SUM(t.net_cash_flow) AS net_cash_flow
+FROM fact_transactions t
+JOIN dim_account a ON a.account_id = t.account_id
+WHERE YEAR(t.transaction_date) = YEAR(CURRENT_DATE())
+GROUP BY a.account_type
+ORDER BY net_cash_flow DESC;
+"
