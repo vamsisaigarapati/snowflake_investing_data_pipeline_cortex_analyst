@@ -29,16 +29,16 @@ Synthetic: customers, accounts, holdings, transactions, security reference
   One raw table per source file, columns landed as VARCHAR (typed later)
       |
       v
-[ SILVER — SILVER_INVESTING schema ]                    (not built yet)
+[ SILVER — SILVER_INVESTING schema ]
   Typed, deduplicated, conformed staging tables
       |
       v
-[ GOLD — GOLD_INVESTING schema, star schema ]            (not built yet)
+[ GOLD — GOLD_INVESTING schema, star schema ]
   DIM_CUSTOMER, DIM_ACCOUNT, DIM_SECURITY, DIM_DATE
   FACT_HOLDINGS, FACT_TRANSACTIONS, FACT_PRICE_HISTORY
       |
       v
-[ Cortex Analyst semantic model + Streamlit chat UI ]     (not built yet)
+[ Cortex Analyst semantic model + Streamlit chat UI (app.py) ]
 ```
 
 ## Data sources
@@ -106,31 +106,10 @@ Reference/metadata tables load in full since they're small and make for good
    descriptions pulled from the semantic model, and sample rows. Reuses the
    same `.env` credentials as `load_to_snowflake.py` — see prerequisites below.
 
-**Not built yet**: nothing structural — the pipeline is complete end to end.
-Remaining polish is optional (e.g. richer charts, auth hardening for a public
-deployment).
-
-### Running the app
-
-1. Upload the semantic model to the stage:
-   ```sql
-   USE DATABASE INVESTING_ANALYTICS_DEMO;
-   USE SCHEMA GOLD_INVESTING;
-   CREATE STAGE IF NOT EXISTS semantic_models
-       DIRECTORY = (ENABLE = TRUE)
-       COMMENT = 'Stage for Cortex Analyst semantic model YAML files';
-   ```
-   then `PUT file://semantic_model/investing_semantic_model.yaml @semantic_models AUTO_COMPRESS=FALSE OVERWRITE=TRUE;`
-   from a Snowflake worksheet, SnowSQL, or the Snowsight stage file upload UI.
-2. **Grant your app's role read access to that stage** — this is the one
-   thing not already covered by `sql/setup_snowflake.sql`:
-   ```sql
-   GRANT READ ON STAGE investing_analytics_demo.gold_investing.semantic_models
-       TO ROLE investing_analyst_role;
-   ```
-3. Run it: `uv run streamlit run app.py`. The sidebar shows connection status
-   and warns if it can't see the semantic model file on the stage (usually
-   means step 1 or 2 above hasn't happened yet).
+**Not built yet**: nothing structural — the pipeline is complete end to end,
+from raw CSVs through to a working chat UI. Remaining polish is optional
+(e.g. richer charts, auth hardening for a public deployment, durable
+cross-session chat history).
 
 ## Raw tables (`RAW_INVESTING` schema)
 
@@ -147,6 +126,29 @@ deployment).
 | `RAW_HOLDINGS` | Point-in-time position snapshot — shares of a ticker held per account. |
 | `RAW_TRANSACTIONS` | Historical activity per account — buys, sells, dividends, contributions, withdrawals. |
 | `RAW_SECURITY_REFERENCE` | The 16-ticker seed universe (mutual funds, ETFs, stocks) used to generate holdings/transactions, with fund family/category/expense ratio. |
+
+## Silver tables (`SILVER_INVESTING` schema)
+
+| Table | Contains |
+|---|---|
+| `STG_CUSTOMERS` | Typed, deduplicated customers. |
+| `STG_ACCOUNTS` | Typed, deduplicated accounts. |
+| `STG_HOLDINGS` | Typed, deduplicated holdings. |
+| `STG_TRANSACTIONS` | Typed, deduplicated transactions. |
+| `STG_SECURITY_MASTER` | The 16-ticker seed universe enriched with real ETF/mutual-fund/stock reference metadata by ticker, falling back to synthetic seed values (name, family, category, expense ratio) where no real match exists — `HAS_REAL_METADATA` flags which. |
+| `STG_PRICE_HISTORY` | Daily price/NAV history for the seed universe, conformed from three separate raw sources (ETF prices, mutual fund NAV, stock/ETF OHLCV) into one row per ticker per day. |
+
+## Gold tables (`GOLD_INVESTING` schema) — star schema
+
+| Table | Contains |
+|---|---|
+| `DIM_CUSTOMER` | One row per customer — state, risk tolerance, income band, join date, computed tenure in years. |
+| `DIM_ACCOUNT` | One row per account — type, custodian, open date, computed `IS_RETIREMENT_ACCOUNT` flag. FK to `DIM_CUSTOMER`. |
+| `DIM_SECURITY` | One row per security in the 16-ticker universe — name, type, fund family, category, expense ratio, returns, Morningstar rating; conformed real + synthetic-fallback metadata from `STG_SECURITY_MASTER`. |
+| `DIM_DATE` | Generated calendar date spine, 1980-01-01 through 2030-12-31 — year/quarter/month/day parts, weekday name, weekend/month-end/quarter-end/year-end flags. |
+| `FACT_HOLDINGS` | Point-in-time position snapshot (one row per account × ticker × as-of date) with as-of market value — each holding is priced using the most recent available price on or before its snapshot date, since real price history mostly predates the synthetic snapshot date. FKs to `DIM_ACCOUNT`, `DIM_SECURITY`, `DIM_DATE`. |
+| `FACT_TRANSACTIONS` | One row per transaction (buy/sell/dividend/contribution/withdrawal) with a computed signed `NET_CASH_FLOW`. FKs to `DIM_ACCOUNT`, `DIM_SECURITY`, `DIM_DATE`. |
+| `FACT_PRICE_HISTORY` | Daily price/NAV history, one row per ticker per day, straight from `STG_PRICE_HISTORY`. FKs to `DIM_SECURITY`, `DIM_DATE`. |
 
 ## Setup
 
@@ -183,6 +185,28 @@ uv sync                      # installs deps into .venv (kaggle, pandas, snowfla
    uv run python load_to_snowflake.py --full-refresh # force-reload real data too
    uv run python load_to_snowflake.py --only customers accounts  # just these
    ```
+6. **Build silver, then gold** — run `sql/silver_layer.sql` in a Snowflake
+   worksheet (needs the full raw load from step 5, not just the synthetic
+   tables), then `sql/gold_layer.sql`. Both are `CREATE TABLE ... AS SELECT`,
+   so each one creates and loads its tables in a single run; each ends with
+   sanity-check queries worth eyeballing.
+7. **Upload the semantic model** so Cortex Analyst can use it:
+   ```sql
+   USE DATABASE INVESTING_ANALYTICS_DEMO;
+   USE SCHEMA GOLD_INVESTING;
+   CREATE STAGE IF NOT EXISTS semantic_models
+       DIRECTORY = (ENABLE = TRUE)
+       COMMENT = 'Stage for Cortex Analyst semantic model YAML files';
+   GRANT READ ON STAGE semantic_models TO ROLE investing_analyst_role;
+   ```
+   then `PUT file://semantic_model/investing_semantic_model.yaml @semantic_models AUTO_COMPRESS=FALSE OVERWRITE=TRUE;`
+   from a worksheet, SnowSQL, or the Snowsight stage upload UI. The `GRANT`
+   is the one thing not already covered by `sql/setup_snowflake.sql`.
+8. **Run the app**: `uv run streamlit run app.py`. It's an external app (not
+   Streamlit-in-Snowflake) reusing the same `.env` credentials as the loader
+   — no new Snowflake credentials needed. The sidebar shows connection status
+   and warns if it can't see the semantic model file on the stage (usually
+   means step 7 was skipped or the grant is missing).
 
 ## `.env` reference
 
@@ -208,6 +232,13 @@ SNOWFLAKE_PRIVATE_KEY_PASSPHRASE=
 # Alternative to ~/.kaggle/kaggle.json
 KAGGLE_USERNAME=
 KAGGLE_KEY=
+
+# --- Optional overrides, used by app.py (sensible defaults if unset) ---
+SNOWFLAKE_GOLD_SCHEMA=GOLD_INVESTING
+SEMANTIC_MODEL_DATABASE=INVESTING_ANALYTICS_DEMO
+SEMANTIC_MODEL_SCHEMA=GOLD_INVESTING
+SEMANTIC_MODEL_STAGE=semantic_models
+SEMANTIC_MODEL_FILE=investing_semantic_model.yaml
 ```
 
 ## Repo structure
@@ -215,8 +246,12 @@ KAGGLE_KEY=
 ```
 investment_data_generator.py         synthetic customer/account/holdings/transactions generator
 load_to_snowflake.py                 filters real data, stages + COPY INTOs the RAW_INVESTING tables
+app.py                                external Streamlit app: Cortex Analyst chat + data explorer
 notebooks/download_data_from_kaggle.ipynb   pulls the two real Kaggle datasets into data/
 sql/setup_snowflake.sql              role/db/schema/warehouse/stage/raw-table DDL (run once)
+sql/silver_layer.sql                 STG_* typed/conformed staging tables (run after raw load)
+sql/gold_layer.sql                   DIM_*/FACT_* star schema (run after silver_layer.sql)
+semantic_model/investing_semantic_model.yaml   Cortex Analyst semantic model over GOLD_INVESTING
 data/                                 gitignored — downloaded + generated CSVs live here
 keys/                                 gitignored — Snowflake key-pair auth keys
 ```
